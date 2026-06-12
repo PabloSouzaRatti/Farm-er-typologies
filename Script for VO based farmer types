@@ -1,0 +1,331 @@
+# ==============================================================================
+# Title: Value-Based Farmer Typology Construction
+#
+# Author: Pablo de Souza Ratti
+# Date created: 2024-07-18
+# Last updated: 2026-06-10
+#
+# The workflow consists of:
+#   1. Importing processed value-orientation data
+#   2. Performing Principal Component Analysis (PCA)
+#   3. Assessing the number of clusters using NbClust
+#   4. Constructing farmer types using Hierarchical Clustering on Principal
+#      Components (HCPC)
+#   5. Exporting cluster assignments
+#   6. Applying Bonferroni correction for cluster-characterisation tests
+#
+# Input:
+#  https://doi.org/10.6084/m9.figshare.28904246
+#
+# Expected input columns:
+#   Hedonic, OC, Traditionalist, Egoistic, Altruistic, Biospheric, Social
+#
+# Outputs:
+#   outputs/data/DT_Mot_CLUST.xlsx
+#   outputs/data/DT_Mot_CLUST.csv
+#   outputs/tables/value_pca_eigenvalues.csv
+#   outputs/tables/value_pca_variable_coordinates.csv
+#   outputs/tables/value_pca_variable_contributions.csv
+#   outputs/tables/value_cluster_sizes.csv
+#   outputs/tables/value_cluster_description_variables.csv
+#   outputs/tables/value_cluster_description_axes.csv
+#   outputs/tables/value_bonferroni_results.csv
+#   outputs/figures/value_pca_screeplot.png
+#   outputs/figures/value_cluster_dendrogram.png
+#   outputs/figures/value_cluster_plot.png
+#
+# Associated manuscript:
+#   Exploring the Relationship Between Farm System and Value-Based Farmer Typologies to support agri-environmental policy implementation and ex-ante evaluation
+#
+# Notes:
+#   - Original analysis conducted in 2024.
+#   - Script cleaned and documented for public release in 2026.
+#
+# Required packages:
+# install.packages(c(
+#   "readr", "dplyr", "ggplot2", "FactoMineR", "factoextra",
+#   "NbClust", "writexl"
+# ))
+# ==============================================================================
+
+
+# 0. Setup ---------------------------------------------------------------------
+
+rm(list = ls())
+
+required_packages <- c(
+  "readr",
+  "dplyr",
+  "ggplot2",
+  "FactoMineR",
+  "factoextra",
+  "NbClust",
+  "writexl",
+  "readxl"
+)
+
+missing_packages <- required_packages[
+  !vapply(required_packages, requireNamespace, logical(1), quietly = TRUE)
+]
+
+if (length(missing_packages) > 0) {
+  stop(
+    "The following packages are missing: ",
+    paste(missing_packages, collapse = ", "),
+    "\nInstall them with:\ninstall.packages(c(",
+    paste(sprintf('"%s"', missing_packages), collapse = ", "),
+    "))"
+  )
+}
+
+invisible(lapply(required_packages, library, character.only = TRUE))
+
+input_file <- "official data.xlsx" #https://doi.org/10.6084/m9.figshare.28904246
+
+output_data <- "outputs/data"
+output_tables <- "outputs/tables"
+output_figures <- "outputs/figures"
+
+dir.create(output_data, recursive = TRUE, showWarnings = FALSE)
+dir.create(output_tables, recursive = TRUE, showWarnings = FALSE)
+dir.create(output_figures, recursive = TRUE, showWarnings = FALSE)
+
+set.seed(123)
+
+
+# 1. Import processed value-orientation data -----------------------------------
+
+value_scores  <- readxl::read_xlsx(input_file)
+
+value_scores <- value_scores[, 16:22] #Retaining Psychometric data
+value_scores <- as.data.frame(value_scores)
+
+expected_variables <- c(
+  "Hedonic",
+  "OC",
+  "Traditionalist",
+  "Egoistic",
+  "Altruistic",
+  "Biospheric",
+  "Social"
+)
+
+missing_variables <- setdiff(expected_variables, names(value_scores))
+
+if (length(missing_variables) > 0) {
+  stop(
+    "The processed value-orientation dataset is missing the following columns: ",
+    paste(missing_variables, collapse = ", ")
+  )
+}
+
+# Keep only the expected variables and preserve their order.
+value_scores <- value_scores[, expected_variables]
+
+# Basic data checks.
+if (!all(vapply(value_scores, is.numeric, logical(1)))) {
+  stop("All value-orientation variables must be numeric.")
+}
+
+if (anyNA(value_scores)) {
+  stop("Missing values detected in processed value-orientation data.")
+}
+
+message("Processed value-orientation data imported successfully.")
+message("Number of observations: ", nrow(value_scores))
+message("Number of value-orientation variables: ", ncol(value_scores))
+
+utils::write.csv(
+  value_scores,
+  file.path(output_tables, "value_orientation_scores_used_for_pca.csv"),
+  row.names = FALSE
+)
+
+
+# 2. Principal Component Analysis ---------------------------------------------
+
+# PCA is performed on the seven aggregated value-orientation scores.
+# ncp = 5 follows the original final value-clustering script.
+pca_value <- FactoMineR::PCA(
+  value_scores,
+  graph = FALSE,
+  ncp = 5
+)
+
+print(summary(pca_value))
+
+pca_eigenvalues <- factoextra::get_eig(pca_value)
+
+utils::write.csv(
+  pca_eigenvalues,
+  file.path(output_tables, "value_pca_eigenvalues.csv"),
+  row.names = FALSE
+)
+
+value_pca_var <- factoextra::get_pca_var(pca_value)
+
+utils::write.csv(
+  as.data.frame(value_pca_var$coord),
+  file.path(output_tables, "value_pca_variable_coordinates.csv")
+)
+
+utils::write.csv(
+  as.data.frame(value_pca_var$contrib),
+  file.path(output_tables, "value_pca_variable_contributions.csv")
+)
+
+p_scree <- factoextra::fviz_screeplot(
+  pca_value,
+  addlabels = TRUE,
+  ylim = c(0, 50)
+)
+
+ggplot2::ggsave(
+  filename = file.path(output_figures, "value_pca_screeplot.png"),
+  plot = p_scree,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+
+
+# 3. Assess number of clusters -------------------------------------------------
+
+# NbClust provides multiple internal validity indices for selecting the number
+# of clusters. The final four-cluster solution was selected based on the NbClust
+# output, inspection of the dendrogram, parsimony, and substantive interpretability.
+nbclust_value <- NbClust::NbClust(
+  value_scores,
+  diss = NULL,
+  distance = "euclidean",
+  min.nc = 2,
+  max.nc = 15,
+  method = "ward.D2",
+  index = "all",
+  alphaBeale = 0.1
+)
+
+capture.output(
+  nbclust_value,
+  file = file.path(output_tables, "value_nbclust_output.txt")
+)
+
+
+# 4. Hierarchical Clustering on Principal Components ---------------------------
+
+# HCPC is applied to the PCA object. The four-cluster solution corresponds to
+# the value-based farmer typology reported in the manuscript.
+value_hcpc <- FactoMineR::HCPC(
+  pca_value,
+  nb.clust = 4,
+  min = 2,
+  max = NULL,
+  graph = FALSE,
+  metric = "euclidean",
+  method = "ward"
+)
+
+cluster_sizes <- as.data.frame(table(value_hcpc$data.clust$clust))
+colnames(cluster_sizes) <- c("Cluster", "N")
+
+utils::write.csv(
+  cluster_sizes,
+  file.path(output_tables, "value_cluster_sizes.csv"),
+  row.names = FALSE
+)
+
+print(cluster_sizes)
+
+cluster_desc_var <- value_hcpc$desc.var$quanti
+cluster_desc_axes <- value_hcpc$desc.axes$quanti
+
+utils::write.csv(
+  as.data.frame(cluster_desc_var),
+  file.path(output_tables, "value_cluster_description_variables.csv")
+)
+
+utils::write.csv(
+  as.data.frame(cluster_desc_axes),
+  file.path(output_tables, "value_cluster_description_axes.csv")
+)
+
+value_cluster_data <- as.data.frame(value_hcpc$data.clust)
+
+writexl::write_xlsx(
+ value_cluster_data,
+ file.path(output_data, "DT_Mot_CLUST.xlsx"))
+
+utils::write.csv(
+  value_cluster_data,
+  file.path(output_data, "DT_Mot_CLUST.csv"),
+  row.names = FALSE)
+
+
+# 5. Cluster figures -----------------------------------------------------------
+
+p_dend <- factoextra::fviz_dend(
+  value_hcpc,
+  cex = 0.7,
+  palette = "jco",
+  rect = TRUE,
+  rect_fill = TRUE,
+  rect_border = "jco",
+  labels_track_height = 0.8,
+  color_labels_by_k = TRUE,
+  show_labels = FALSE,
+  main = "Dendrogram of Value-Based Farmer Types",
+  xlab = "Sampled farms"
+)
+
+ggplot2::ggsave(
+  filename = file.path(output_figures, "value_cluster_dendrogram.png"),
+  plot = p_dend,
+  width = 10,
+  height = 7,
+  dpi = 300
+)
+
+
+
+# 6. Bonferroni correction -----------------------------------------------------
+
+# The p-values below were retained from the original working script and
+# correspond to cluster-characterisation tests from the HCPC output.
+# Number of tests = 28.
+alpha <- 0.05
+num_tests <- 28
+corrected_alpha <- alpha / num_tests
+
+original_p_values <- c(
+  2.875832e-06, 2.100673e-07, 1.696308e-31, 2.283615e-39,
+  3.764856e-44, 2.255022e-46, 1.398979e-49,
+  1.776611e-06, 4.531718e-02, 6.071394e-03, 8.873196e-08,
+  1.457683e-13, 1.495414e-14,
+  3.546820e-14, 3.808980e-08, 2.330753e-02, 2.897654e-04,
+  2.053211e-23, 2.904917e-29,
+  4.458625e-51, 3.262280e-50, 1.981886e-31, 5.308232e-30,
+  3.126600e-27, 1.767187e-26, 1.416787e-18
+)
+
+bonferroni_results <- data.frame(
+  Test_ID = seq_along(original_p_values),
+  P_Value = original_p_values,
+  Corrected_Alpha = corrected_alpha,
+  Significant_After_Bonferroni = original_p_values < corrected_alpha
+)
+
+utils::write.csv(
+  bonferroni_results,
+  file.path(output_tables, "value_bonferroni_results.csv"),
+  row.names = FALSE
+)
+
+print(bonferroni_results)
+
+
+# 7. Console summary -----------------------------------------------------------
+
+message("Value-based farmer typology script completed.")
+message("Cluster assignments saved in: ", normalizePath(output_data))
+message("Tables saved in: ", normalizePath(output_tables))
+message("Figures saved in: ", normalizePath(output_figures))
