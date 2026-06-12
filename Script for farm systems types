@@ -1,0 +1,325 @@
+# ==============================================================================
+# Title: Farm-System Typology Construction
+#
+# Author: Pablo de Souza Ratti
+# Date created: 2024-07-25
+# Last updated: 2026-06-10
+#
+# Description:
+# This script constructs the farm-system typology used in the manuscript from the
+# processed public dataset deposited on Figshare. The structural dataset is assumed
+# to be contained in columns 1 to 15 of the processed input file.
+#
+# The workflow consists of:
+#   1. Importing processed structural farm-system data
+#   2. Selecting columns 1 to 15 as structural variables
+#   3. Standardising structural variables
+#   4. Performing Principal Component Analysis (PCA)
+#   5. Assessing the number of clusters using NbClust
+#   6. Constructing farm-system types using Hierarchical Clustering on Principal
+#      Components (HCPC)
+#   7. Exporting cluster assignments and PCA/cluster outputs
+#
+# Input:
+#   https://doi.org/10.6084/m9.figshare.28904246
+#
+# Expected input:
+#   Columns 1 to 15 should contain the structural, household, and biophysical
+#   variables used to construct the farm-system typology.
+#
+# Outputs:
+#   outputs/data/DT_Struct_CLUST3.xlsx
+#   outputs/data/DT_Struct_CLUST3.csv
+#   outputs/tables/farm_pca_eigenvalues.csv
+#   outputs/tables/farm_pca_variable_coordinates.csv
+#   outputs/tables/farm_pca_variable_contributions.csv
+#   outputs/tables/farm_cluster_sizes.csv
+#   outputs/tables/farm_cluster_description_variables.csv
+#   outputs/tables/farm_cluster_description_axes.csv
+#   outputs/figures/farm_pca_screeplot.png
+#   outputs/figures/farm_cluster_dendrogram.png
+#   outputs/figures/farm_cluster_plot.png
+#
+# Associated manuscript:
+#   Exploring the Relationship Between Farm System and Value-Based Farmer Typologies to support agri-environmental policy implementation and ex-ante evaluation
+#
+# Notes:
+#   - Original analysis conducted in 2024.
+#   - Script cleaned and documented for public release in 2026.
+#   - Only the PCA and hierarchical clustering on PCA space workflow is retained.
+#   - Exploratory alternatives from the original working script, including
+#     correlation plots, k-means, PAM, DBSCAN, fuzzy clustering, and diagnostic
+#     comparison plots, are intentionally omitted from this reproducible script.
+#
+# Required packages:
+# install.packages(c(
+#   "readr", "dplyr", "ggplot2", "FactoMineR", "factoextra",
+#   "NbClust", "writexl"
+# ))
+# ==============================================================================
+
+
+# 0. Setup ---------------------------------------------------------------------
+
+rm(list = ls())
+
+required_packages <- c(
+  "readr",
+  "dplyr",
+  "ggplot2",
+  "FactoMineR",
+  "factoextra",
+  "NbClust",
+  "writexl"
+)
+
+missing_packages <- required_packages[
+  !vapply(required_packages, requireNamespace, logical(1), quietly = TRUE)
+]
+
+if (length(missing_packages) > 0) {
+  stop(
+    "The following packages are missing: ",
+    paste(missing_packages, collapse = ", "),
+    "\nInstall them with:\ninstall.packages(c(",
+    paste(sprintf('"%s"', missing_packages), collapse = ", "),
+    "))"
+  )
+}
+
+invisible(lapply(required_packages, library, character.only = TRUE))
+
+input_file <- "https://doi.org/10.6084/m9.figshare.28904246"
+
+output_data <- "outputs/data"
+output_tables <- "outputs/tables"
+output_figures <- "outputs/figures"
+
+dir.create(output_data, recursive = TRUE, showWarnings = FALSE)
+dir.create(output_tables, recursive = TRUE, showWarnings = FALSE)
+dir.create(output_figures, recursive = TRUE, showWarnings = FALSE)
+
+set.seed(123)
+
+
+# 1. Import processed structural data ------------------------------------------
+
+processed_data <- readxl::read_xlsx('official_data_processed.xlsx')
+processed_data <- as.data.frame(processed_data)
+
+if (ncol(processed_data) < 14) {
+  stop("The processed input dataset must contain at least 15 columns.")
+}
+
+# The public Figshare dataset is assumed to contain the structural variables in
+# columns 2 to 1, first one regards age which was not used in the clustering.
+farm_structural <- processed_data[, 2:15]
+
+# Basic data checks.
+if (!all(vapply(farm_structural, is.numeric, logical(1)))) {
+  stop(
+    "All columns 1 to 14 must be numeric structural variables. ",
+    "Please check the processed input dataset."
+  )
+}
+
+if (anyNA(farm_structural)) {
+  stop("Missing values detected in structural variables.")
+}
+
+message("Processed structural data imported successfully.")
+message("Number of observations: ", nrow(farm_structural))
+message("Number of structural variables: ", ncol(farm_structural))
+
+utils::write.csv(
+  farm_structural,
+  file.path(output_tables, "farm_structural_variables_used_for_pca.csv"),
+  row.names = FALSE
+)
+
+
+# 2. Standardise structural variables -----------------------------------------
+
+# Standardisation is required because the structural variables are measured on
+# different scales, for example hectares, workers, binary indicators, and soil
+# proportions.
+farm_structural_scaled <- scale(farm_structural)
+farm_structural_scaled <- as.data.frame(farm_structural_scaled)
+farm_structural_scaled <- round(farm_structural_scaled, digits = 3)
+
+utils::write.csv(
+  farm_structural_scaled,
+  file.path(output_tables, "farm_structural_variables_scaled.csv"),
+  row.names = FALSE
+)
+
+
+# 3. Principal Component Analysis ---------------------------------------------
+
+# PCA is performed on the standardised structural variables.
+# ncp = 8 follows the original final farm-system clustering script.
+pca_farm <- FactoMineR::PCA(
+  farm_structural_scaled,
+  graph = FALSE,
+  ncp = 8
+)
+
+print(summary(pca_farm))
+
+pca_eigenvalues <- factoextra::get_eig(pca_farm)
+
+utils::write.csv(
+  pca_eigenvalues,
+  file.path(output_tables, "farm_pca_eigenvalues.csv"),
+  row.names = FALSE
+)
+
+farm_pca_var <- factoextra::get_pca_var(pca_farm)
+
+utils::write.csv(
+  as.data.frame(farm_pca_var$coord),
+  file.path(output_tables, "farm_pca_variable_coordinates.csv")
+)
+
+utils::write.csv(
+  as.data.frame(farm_pca_var$contrib),
+  file.path(output_tables, "farm_pca_variable_contributions.csv")
+)
+
+p_scree <- factoextra::fviz_screeplot(
+  pca_farm,
+  addlabels = TRUE,
+  ylim = c(0, 50)
+)
+
+ggplot2::ggsave(
+  filename = file.path(output_figures, "farm_pca_screeplot.png"),
+  plot = p_scree,
+  width = 8,
+  height = 6,
+  dpi = 300
+)
+
+
+# 4. Assess number of clusters -------------------------------------------------
+
+# NbClust provides multiple internal validity indices for selecting the number
+# of clusters. The final six-cluster solution was selected based on the NbClust
+# output, dendrogram inspection, parsimony, and substantive interpretability.
+nbclust_farm <- NbClust::NbClust(
+  farm_structural_scaled,
+  diss = NULL,
+  distance = "euclidean",
+  min.nc = 2,
+  max.nc = 15,
+  method = "ward.D",
+  index = "all",
+  alphaBeale = 0.1
+)
+
+capture.output(
+  nbclust_farm,
+  file = file.path(output_tables, "farm_nbclust_output.txt")
+)
+
+
+# 5. Hierarchical Clustering on Principal Components ---------------------------
+
+# HCPC is applied to the PCA object. The six-cluster solution corresponds to the
+# farm-system typology reported in the manuscript.
+farm_hcpc <- FactoMineR::HCPC(
+  pca_farm,
+  nb.clust = 6, # Established from prebious step
+  min = 2,
+  max = NULL,
+  graph = FALSE,
+  method = "ward"
+)
+
+cluster_sizes <- as.data.frame(table(farm_hcpc$data.clust$clust))
+colnames(cluster_sizes) <- c("Cluster", "N")
+
+utils::write.csv(
+  cluster_sizes,
+  file.path(output_tables, "farm_cluster_sizes.csv"),
+  row.names = FALSE
+)
+
+print(cluster_sizes)
+
+cluster_desc_var <- farm_hcpc$desc.var$quanti
+cluster_desc_axes <- farm_hcpc$desc.axes$quanti
+
+utils::write.csv(
+  as.data.frame(cluster_desc_var),
+  file.path(output_tables, "farm_cluster_description_variables.csv")
+)
+
+utils::write.csv(
+  as.data.frame(cluster_desc_axes),
+  file.path(output_tables, "farm_cluster_description_axes.csv")
+)
+
+farm_cluster_data <- as.data.frame(farm_hcpc$data.clust)
+
+writexl::write_xlsx(
+  farm_cluster_data,
+  file.path(output_data, "DT_Struct_CLUST3.xlsx")
+)
+
+utils::write.csv(
+  farm_cluster_data,
+  file.path(output_data, "DT_Struct_CLUST3.csv"),
+  row.names = FALSE
+)
+
+
+# 6. Cluster figures -----------------------------------------------------------
+
+p_dend <- factoextra::fviz_dend(
+  farm_hcpc,
+  cex = 0.7,
+  palette = "jco",
+  rect = TRUE,
+  rect_fill = TRUE,
+  rect_border = "jco",
+  labels_track_height = 0.8,
+  color_labels_by_k = TRUE,
+  show_labels = FALSE,
+  main = "Dendrogram of Farm-System Types",
+  xlab = "Sampled farms"
+)
+
+ggplot2::ggsave(
+  filename = file.path(output_figures, "farm_cluster_dendrogram.png"),
+  plot = p_dend,
+  width = 10,
+  height = 7,
+  dpi = 300
+)
+
+p_cluster <- factoextra::fviz_cluster(
+  farm_hcpc,
+  repel = TRUE,
+  show.clust.cent = TRUE,
+  palette = "jco",
+  ggtheme = ggplot2::theme_minimal(),
+  main = "Farm-System Types",
+  geom = "point"
+)
+
+ggplot2::ggsave(
+  filename = file.path(output_figures, "farm_cluster_plot.png"),
+  plot = p_cluster,
+  width = 9,
+  height = 7,
+  dpi = 300
+)
+
+
+# 7. Console summary -----------------------------------------------------------
+
+message("Farm-system typology script completed.")
+message("Cluster assignments saved in: ", normalizePath(output_data))
+message("Tables saved in: ", normalizePath(output_tables))
+message("Figures saved in: ", normalizePath(output_figures))
