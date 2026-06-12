@@ -285,45 +285,7 @@ ggplot2::ggsave(
   dpi = 300
 )
 
-
-
-# 6. Bonferroni correction -----------------------------------------------------
-
-# The p-values below were retained from the original working script and
-# correspond to cluster-characterisation tests from the HCPC output.
-# Number of tests = 28.
-alpha <- 0.05
-num_tests <- 28
-corrected_alpha <- alpha / num_tests
-
-original_p_values <- c(
-  2.875832e-06, 2.100673e-07, 1.696308e-31, 2.283615e-39,
-  3.764856e-44, 2.255022e-46, 1.398979e-49,
-  1.776611e-06, 4.531718e-02, 6.071394e-03, 8.873196e-08,
-  1.457683e-13, 1.495414e-14,
-  3.546820e-14, 3.808980e-08, 2.330753e-02, 2.897654e-04,
-  2.053211e-23, 2.904917e-29,
-  4.458625e-51, 3.262280e-50, 1.981886e-31, 5.308232e-30,
-  3.126600e-27, 1.767187e-26, 1.416787e-18
-)
-
-bonferroni_results <- data.frame(
-  Test_ID = seq_along(original_p_values),
-  P_Value = original_p_values,
-  Corrected_Alpha = corrected_alpha,
-  Significant_After_Bonferroni = original_p_values < corrected_alpha
-)
-
-utils::write.csv(
-  bonferroni_results,
-  file.path(output_tables, "value_bonferroni_results.csv"),
-  row.names = FALSE
-)
-
-print(bonferroni_results)
-
-
-# 7. Console summary -----------------------------------------------------------
+# 6. Console summary -----------------------------------------------------------
 
 message("Value-based farmer typology script completed.")
 message("Cluster assignments saved in: ", normalizePath(output_data))
